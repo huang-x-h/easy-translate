@@ -8,40 +8,26 @@
 // The service's own docs tell extensions to use a local proxy, which
 // sends no Origin header — so removing it produces the documented shape.
 
-import { readFileSync, readdirSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { JSDOM } from 'jsdom';
+import { createWindow, evalBundle, loadBundle } from './test-helpers.mjs';
 
-function findChunk(prefix) {
-  const f = readdirSync('dist/assets').find(x => x.startsWith(prefix) && x.endsWith('.js'));
-  if (!f) throw new Error(`${prefix} chunk not found`);
-  return readFileSync(`dist/assets/${f}`, 'utf8')
-    .replace(/^import\s+.*$/gm, '')
-    .replace(/export\s*\{[\s\S]*?\};?/g, '');
-}
-
-const bundle = findChunk('shared-dnr-') + '\n' + findChunk('shared-providers-') + '\n' + findChunk('shared-types-');
+const bundle = loadBundle('shared-dnr-', 'shared-providers-', 'shared-types-');
+const EXT_ID = 'abcdefghijklmnopabcdefghijklmnop';
 
 function buildDom() {
-  const dom = new JSDOM('<!doctype html><body></body>', {
-    url: 'https://example.com/',
-    runScripts: 'outside-only',
-    pretendToBeVisual: true,
-  });
-  const { window } = dom;
-  window.console = console;
-
   const harness = { updated: null };
 
-  window.chrome = {
-    runtime: { id: 'abcdefghijklmnopabcdefghijklmnop' },
-    declarativeNetRequest: {
-      async updateDynamicRules(payload) { harness.updated = payload; },
+  const { window } = createWindow({
+    runtime: { id: EXT_ID },
+    extra: {
+      declarativeNetRequest: {
+        async updateDynamicRules(payload) { harness.updated = payload; },
+      },
     },
-  };
+  });
 
-  window.eval(bundle + '\nthis.buildOriginStripRules = buildOriginStripRules;\nthis.installOriginStripRules = installOriginStripRules;');
-  return { window, harness, buildOriginStripRules: window.buildOriginStripRules, installOriginStripRules: window.installOriginStripRules };
+  const classes = evalBundle(window, bundle, ['buildOriginStripRules', 'installOriginStripRules']);
+  return { window, harness, ...classes };
 }
 
 // ---------------------------------------------------------------------------
@@ -49,7 +35,7 @@ function buildDom() {
 // ---------------------------------------------------------------------------
 {
   const { buildOriginStripRules } = buildDom();
-  const rules = buildOriginStripRules('abcdefghijklmnopabcdefghijklmnop');
+  const rules = buildOriginStripRules(EXT_ID);
 
   assert.equal(rules.length, 1, 'exactly one rule should be needed');
   const rule = rules[0];
@@ -60,7 +46,7 @@ function buildDom() {
   assert.equal(rule.action.requestHeaders[0].operation, 'remove', 'remove it rather than forging a value');
 
   // Scoped to our own requests only.
-  assert.deepEqual(JSON.parse(JSON.stringify(rule.condition.initiatorDomains)), ['abcdefghijklmnopabcdefghijklmnop']);
+  assert.deepEqual(JSON.parse(JSON.stringify(rule.condition.initiatorDomains)), [EXT_ID]);
   // Scoped to POSTs only.
   assert.deepEqual(JSON.parse(JSON.stringify(rule.condition.requestMethods)), ['post']);
   // Scoped to the host that actually rejects extension origins.
@@ -74,7 +60,7 @@ function buildDom() {
 // ---------------------------------------------------------------------------
 {
   const { harness, installOriginStripRules } = buildDom();
-  const ok = await installOriginStripRules('abcdefghijklmnopabcdefghijklmnop');
+  const ok = await installOriginStripRules(EXT_ID);
 
   assert.equal(ok, true, 'installation should succeed when the API is available');
   assert.ok(harness.updated, 'updateDynamicRules should have been called');
@@ -89,7 +75,7 @@ function buildDom() {
 {
   const { window, harness, installOriginStripRules } = buildDom();
   window.chrome.declarativeNetRequest = undefined;
-  const ok = await installOriginStripRules('abcdefghijklmnopabcdefghijklmnop');
+  const ok = await installOriginStripRules(EXT_ID);
   assert.equal(ok, false, 'should report failure rather than throw');
   assert.equal(harness.updated, null, 'nothing should have been installed');
 }
@@ -102,7 +88,7 @@ function buildDom() {
   window.chrome.declarativeNetRequest.updateDynamicRules = async () => {
     throw new Error('quota exceeded');
   };
-  const ok = await installOriginStripRules('abcdefghijklmnopabcdefghijklmnop');
+  const ok = await installOriginStripRules(EXT_ID);
   assert.equal(ok, false, 'should report failure rather than throw');
 }
 
@@ -112,9 +98,10 @@ function buildDom() {
 // ---------------------------------------------------------------------------
 {
   const { buildOriginStripRules } = buildDom();
-  const rules = buildOriginStripRules('abcdefghijklmnopabcdefghijklmnop');
+  const rules = buildOriginStripRules(EXT_ID);
   const filter = rules[0].condition.urlFilter;
   assert.ok(!filter.includes('bigmodel'), 'the Zhipu endpoint must not be affected');
+  assert.ok(!filter.includes('mymemory'), 'MyMemory sends CORS-friendly requests');
 }
 
 console.log('PASS: DNR rules strip the Origin header, scoped to the host that needs it');

@@ -1,6 +1,6 @@
 import { TranslationAPI } from '../shared/api';
 import { StorageManager } from '../shared/storage';
-import { extractArticle, extractParagraphs, getMainContentElement, ParagraphInfo } from './readability';
+import { extractArticle, extractParagraphs, findContentElement, getMainContentElement, ParagraphInfo } from './readability';
 
 export class BilingualTranslator {
   private isTranslated: boolean = false;
@@ -30,132 +30,6 @@ export class BilingualTranslator {
     this.hideProgress();
   }
 
-  /**
-   * Find DOM element that contains the given text content.
-   * Uses Readability's extracted content to locate the corresponding element.
-   * Prefers the smallest container with high overlap so single-article pages
-   * stay precise, while social feeds (e.g. X/Twitter) that spread content
-   * across multiple articles fall back to the broader wrapper (main/section).
-   */
-  private findContentElement(textContent: string): HTMLElement | null {
-    // Common selectors
-    const selectors = [
-      'article',
-      '[role="main"]',
-      'main',
-      '.post-content',
-      '.entry-content',
-      '.content',
-      '.article-content',
-      '.article-body',
-      '.post',
-      '.article',
-      '.story-body',
-      '.markdown-body',
-      '#content',
-      '#main',
-      '.main-content',
-    ];
-
-    // Collect all matching candidates with scores instead of returning on first hit
-    const candidates: { element: HTMLElement; overlap: number }[] = [];
-
-    for (const selector of selectors) {
-      const elements = document.querySelectorAll(selector);
-      for (const element of Array.from(elements)) {
-        const elementText = element.textContent || '';
-        const overlap = this.calculateOverlap(elementText, textContent);
-        if (overlap > 0.3) {
-          candidates.push({ element: element as HTMLElement, overlap });
-        }
-      }
-    }
-
-    // Also consider broader candidates when no selector matched well
-    if (candidates.length === 0) {
-      const broadCandidates = document.querySelectorAll('section, div, article, main');
-      for (const candidate of Array.from(broadCandidates)) {
-        const candidateText = (candidate as HTMLElement).textContent || '';
-        if (candidateText.length < 500) continue;
-        const overlap = this.calculateOverlap(candidateText, textContent);
-        if (overlap > 0.3) {
-          candidates.push({ element: candidate as HTMLElement, overlap });
-        }
-      }
-    }
-
-    if (candidates.length === 0) {
-      return document.body;
-    }
-
-    // Prefer the candidate with the highest overlap; tie-break by choosing
-    // the smallest container (shorter text length) for precision on normal
-    // article pages. This lets X/Twitter feeds select the broader wrapper
-    // when its overlap is materially higher than a single article.
-    candidates.sort((a, b) => {
-      if (Math.abs(b.overlap - a.overlap) > 0.05) {
-        return b.overlap - a.overlap;
-      }
-      return (a.element.textContent?.length || 0) - (b.element.textContent?.length || 0);
-    });
-
-    return candidates[0].element;
-  }
-
-  /**
-   * Calculate overlap between two texts (0-1)
-   */
-  private calculateOverlap(text1: string, text2: string): number {
-    const words1 = new Set(this.getWords(text1));
-    const words2 = new Set(this.getWords(text2));
-    
-    if (words1.size === 0 || words2.size === 0) return 0;
-    
-    let matches = 0;
-    for (const word of words2) {
-      if (words1.has(word)) matches++;
-    }
-    
-    return matches / words2.size;
-  }
-
-  /**
-   * Extract meaningful words from text
-   */
-  private getWords(text: string): string[] {
-    return text
-      .toLowerCase()
-      .replace(/[^a-zA-Z\u4e00-\u9fa5]/g, ' ') // Keep letters and CJK
-      .split(/\s+/)
-      .filter(w => w.length > 2); // Filter short words
-  }
-
-  private findFallbackContentElement(): HTMLElement | null {
-    const selectors = [
-      'article',
-      '[role="main"]',
-      'main',
-      '.post-content',
-      '.entry-content',
-      '.content',
-      '.article-content',
-      '.article-body',
-      '.markdown-body',
-      '#content',
-      '#main',
-      'body',
-    ];
-
-    for (const selector of selectors) {
-      const element = document.querySelector(selector);
-      if (element && extractParagraphs(element as HTMLElement).length > 0) {
-        return element as HTMLElement;
-      }
-    }
-
-    return null;
-  }
-
   public async translatePage(): Promise<void> {
     if (this.isTranslating || this.isTranslated) return;
 
@@ -164,7 +38,7 @@ export class BilingualTranslator {
     try {
       // Extract article content using Readability
       const article = extractArticle();
-      const fallbackRootElement = getMainContentElement() || this.findFallbackContentElement();
+      const fallbackRootElement = getMainContentElement();
       if ((!article || !article.textContent || article.textContent.length < 100) && !fallbackRootElement) {
         this.showNotification('无法提取文章内容，请确保页面有可读内容');
         this.isTranslating = false;
@@ -183,7 +57,7 @@ export class BilingualTranslator {
       // Find the main content element using Readability's extracted content
       // Try to match the extracted content back to a DOM element
       const rootElement = article?.textContent && article.textContent.length >= 100
-        ? this.findContentElement(article.textContent)
+        ? findContentElement(article.textContent)
         : fallbackRootElement;
       if (!rootElement) {
         this.showNotification('无法定位页面正文内容');

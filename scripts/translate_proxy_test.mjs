@@ -1,6 +1,6 @@
 // Verifies the background-proxy translation path.
 //
-// Chrome attributes content-script fetches to the host page's origin,
+// Chrome attributes content-script fetches to the *host page's* origin,
 // so LLM APIs whose preflight doesn't echo Access-Control-Allow-Origin
 // reject them with a bare "TypeError: Failed to fetch". We route the
 // real request through the background service worker, which holds host
@@ -13,75 +13,10 @@
 //   4. Network-level failures are explained instead of showing a bare
 //      "Failed to fetch".
 
-import { readFileSync, readdirSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { JSDOM } from 'jsdom';
+import { createWindow, evalBundle, loadBundle, wait } from './test-helpers.mjs';
 
-function findChunk(prefix) {
-  const f = readdirSync('dist/assets').find(x => x.startsWith(prefix) && x.endsWith('.js'));
-  if (!f) throw new Error(`${prefix} chunk not found`);
-  return readFileSync(`dist/assets/${f}`, 'utf8')
-    .replace(/^import\s+.*$/gm, '')
-    .replace(/export\s*\{[\s\S]*?\};?/g, '');
-}
-
-// api.ts imports isChinese() from text.ts, so we need that chunk too.
-const apiBundle = findChunk('shared-api-') + '\n' + findChunk('shared-text-') + '\n' + findChunk('shared-providers-');
-
-function loadApi(window, fetchImpl) {
-  window.fetch = fetchImpl;
-  window.eval(apiBundle);
-  // The bundle exposes the class via its export statement; re-evaluate
-  // a tiny wrapper to grab it.
-  return window.eval('TranslationAPI');
-}
-
-function buildDom({ withSendMessage = true, fetchImpl } = {}) {
-  const dom = new JSDOM('<!doctype html><body></body>', {
-    url: 'https://x.com/',
-    runScripts: 'outside-only',
-    pretendToBeVisual: true,
-  });
-  const { window } = dom;
-  window.console = console;
-
-  const harness = {
-    sentMessages: [],
-    fetchCalls: [],
-    lastError: null,
-  };
-
-  window.fetch = async (url, init) => {
-    harness.fetchCalls.push({ url, init });
-    return fetchImpl(url, init);
-  };
-
-  window.chrome = {
-    runtime: {
-      getURL: p => `chrome-extension://test/${p}`,
-      onMessage: { addListener() {} },
-      ...(withSendMessage
-        ? {
-          sendMessage(message, callback) {
-            harness.sentMessages.push(message);
-            // Simulate the background replying with a translation.
-            Promise.resolve().then(() => callback({
-              translatedText: 'from background',
-              pronunciation: '/from-bg/',
-            }));
-          },
-        }
-        : {}),
-      get lastError() { return harness.lastError; },
-    },
-  };
-
-  // `class X {}` inside eval() creates a local binding, so we export it
-  // onto the window explicitly.
-  window.eval(apiBundle + '\nthis.TranslationAPI = TranslationAPI;');
-  const TranslationAPI = window.TranslationAPI;
-  return { window, harness, TranslationAPI };
-}
+const apiBundle = loadBundle('shared-api-', 'shared-text-', 'shared-providers-');
 
 const CONFIG = {
   apiEndpoint: 'https://open.bigmodel.cn/api/paas/v4',
@@ -91,6 +26,35 @@ const CONFIG = {
   translationStyle: 'natural',
   translationDirection: 'auto',
 };
+
+function buildDom({ withSendMessage = true, fetchImpl } = {}) {
+  const harness = { sentMessages: [], fetchCalls: [], lastError: null };
+
+  const { window } = createWindow({
+    url: 'https://x.com/',
+    fetch: async (url, init) => {
+      harness.fetchCalls.push({ url, init });
+      return fetchImpl(url, init);
+    },
+    runtime: {
+      get lastError() { return harness.lastError; },
+      ...(withSendMessage
+        ? {
+          sendMessage(message, callback) {
+            harness.sentMessages.push(message);
+            Promise.resolve().then(() => callback({
+              translatedText: 'from background',
+              pronunciation: '/from-bg/',
+            }));
+          },
+        }
+        : {}),
+    },
+  });
+
+  const { TranslationAPI } = evalBundle(window, apiBundle, ['TranslationAPI']);
+  return { window, harness, TranslationAPI };
+}
 
 // ---------------------------------------------------------------------------
 // 1. A content script delegates to the background instead of fetching.
@@ -214,7 +178,7 @@ const CONFIG = {
 }
 
 // ---------------------------------------------------------------------------
-// 6. A silent background doesn't hang the popup forever — it times out.
+// 6. A missing background reply is reported cleanly instead of hanging.
 // ---------------------------------------------------------------------------
 {
   const { window, TranslationAPI } = buildDom({

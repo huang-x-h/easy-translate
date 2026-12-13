@@ -67,20 +67,10 @@ export interface PronunciationInfo {
   audioUrl?: string;
 }
 
-export type TranslationMode = 'selection' | 'page';
-
 export type TranslationDirection = 'auto' | 'en-to-zh' | 'zh-to-en';
-
-export const DEFAULT_DIRECTION: TranslationDirection = 'auto';
 
 /** Which translation engine is configured. */
 export type ProviderId = 'zhipu' | 'index-translate' | 'mymemory' | 'custom';
-
-export interface ParagraphData {
-  element: HTMLElement;
-  text: string;
-  translatedText?: string;
-}
 
 export const DEFAULT_CONFIG: TranslationConfig = {
   apiEndpoint: 'https://open.bigmodel.cn/api/paas/v4',

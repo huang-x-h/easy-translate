@@ -3,6 +3,7 @@ import { TranslationConfig, DEFAULT_CONFIG, VocabularyEntry, ReviewRating, Provi
 import { TranslationAPI } from '../shared/api';
 import { VocabularyManager, BackfillResult } from '../shared/vocabulary';
 import { playPronunciation } from '../shared/speech';
+import { createSpeakerButton } from '../shared/speaker';
 import { isWordLike } from '../shared/text';
 import { getProvider } from '../shared/providers';
 
@@ -22,7 +23,10 @@ function scrollToVocabularyCard(): void {
   card.classList.add('vocab-card-highlight');
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
+  // Jump to the vocabulary card when the page is opened with
+  // `#vocabulary` (e.g. via the popup's "生词本" button), and on any
+  // later hashchange.
   if (window.location.hash === '#vocabulary') {
     // Wait one frame so layout settles before scrolling.
     window.requestAnimationFrame(scrollToVocabularyCard);
@@ -32,9 +36,7 @@ document.addEventListener('DOMContentLoaded', () => {
       scrollToVocabularyCard();
     }
   });
-});
 
-document.addEventListener('DOMContentLoaded', async () => {
   const apiEndpointInput = document.getElementById('apiEndpoint') as HTMLInputElement;
   const apiKeyInput = document.getElementById('apiKey') as HTMLInputElement;
   const modelInput = document.getElementById('model') as HTMLInputElement;
@@ -327,19 +329,16 @@ async function initVocabularyManager(): Promise<void> {
       // The horn shows whenever a phonetic (or a recording) exists; the
       // click falls back to TTS when there is no recorded audioUrl.
       if (entry.pronunciation || entry.audioUrl) {
-        const audioBtn = document.createElement('button');
-        audioBtn.type = 'button';
-        audioBtn.className = 'vocab-item-pronunciation-audio';
-        audioBtn.title = '\u64ad\u653e\u53d1\u97f3';
-        audioBtn.setAttribute('aria-label', 'Play pronunciation');
-        audioBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4Z" fill="currentColor"/><path d="M16 8.5c1.2 1 2 2.1 2 3.5s-.8 2.6-2 3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
-        audioBtn.addEventListener('click', (event) => {
-          event.stopPropagation();
-          playPronunciation({
-            audioUrl: entry.audioUrl,
-            word: entry.originalText,
-            button: audioBtn,
-          });
+        const audioBtn = createSpeakerButton({
+          className: 'vocab-item-pronunciation-audio',
+          onClick: (event) => {
+            event.stopPropagation();
+            playPronunciation({
+              audioUrl: entry.audioUrl,
+              word: entry.originalText,
+              button: audioBtn,
+            });
+          },
         });
         pronunciation.appendChild(audioBtn);
       }
@@ -566,19 +565,16 @@ async function initVocabularyManager(): Promise<void> {
     // Horn in the answer area mirrors the one by the original word:
     // shown whenever we can pronounce, with TTS fallback on click.
     if (showPhonetic && (entry.pronunciation || entry.audioUrl)) {
-      const audioBtn = document.createElement('button');
-      audioBtn.type = 'button';
-      audioBtn.className = 'vocab-item-pronunciation-audio';
-      audioBtn.title = '\u64ad\u653e\u53d1\u97f3';
-      audioBtn.setAttribute('aria-label', 'Play pronunciation');
-      audioBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4Z" fill="currentColor"/><path d="M16 8.5c1.2 1 2 2.1 2 3.5s-.8 2.6-2 3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
-      audioBtn.addEventListener('click', (event) => {
-        event.stopPropagation();
-        playPronunciation({
-          audioUrl: entry.audioUrl,
-          word: entry.originalText,
-          button: audioBtn,
-        });
+      const audioBtn = createSpeakerButton({
+        className: 'vocab-item-pronunciation-audio',
+        onClick: (event) => {
+          event.stopPropagation();
+          playPronunciation({
+            audioUrl: entry.audioUrl,
+            word: entry.originalText,
+            button: audioBtn,
+          });
+        },
       });
       reviewPronunciationEl.appendChild(audioBtn);
     }

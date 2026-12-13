@@ -22,6 +22,30 @@ export interface ParagraphInfo {
 }
 
 /**
+ * Containers that commonly hold a page's main content, in rough order of
+ * specificity. Shared by the two strategies below (pick the first
+ * substantial match, or score every candidate against the extracted
+ * article text).
+ */
+const CONTENT_SELECTORS = [
+  'article',
+  '[role="main"]',
+  'main',
+  '.post-content',
+  '.entry-content',
+  '.content',
+  '.article-content',
+  '.article-body',
+  '.post',
+  '.article',
+  '.story-body',
+  '.markdown-body',
+  '#content',
+  '#main',
+  '.main-content',
+];
+
+/**
  * Extract article content using Mozilla Readability
  * This is the main entry point for article extraction
  */
@@ -207,38 +231,13 @@ export function getCleanText(element: HTMLElement): string {
 }
 
 /**
- * Check if current page is likely to be an article/readable page
- */
-export function isReadablePage(): boolean {
-  try {
-    const documentClone = document.cloneNode(true) as Document;
-    const reader = new Readability(documentClone);
-    const article = reader.parse();
-    
-    return !!(article && article.textContent && article.textContent.length > 500);
-  } catch {
-    return false;
-  }
 }
 
 /**
  * Get the main content element after Readability processing
  */
 export function getMainContentElement(): HTMLElement | null {
-  const selectors = [
-    'article',
-    '[role="main"]',
-    'main',
-    '.post-content',
-    '.entry-content',
-    '.article-content',
-    '#content',
-    '.content',
-    '.post',
-    '.article',
-  ];
-
-  for (const selector of selectors) {
+  for (const selector of CONTENT_SELECTORS) {
     const element = document.querySelector(selector);
     if (element && isValidContent(element as HTMLElement)) {
       return element as HTMLElement;
@@ -263,6 +262,76 @@ export function getMainContentElement(): HTMLElement | null {
   }
 
   return null;
+}
+
+/**
+ * Locate the element that holds the article's text.
+ *
+ * `textContent` is the text Readability extracted; we look for the DOM
+ * node that best matches it. Candidates are scored by word overlap, and
+ * the smallest high-overlap container wins — that keeps single-article
+ * pages precise while still picking the broader wrapper for social
+ * feeds (e.g. X/Twitter) that spread one post across many articles.
+ */
+export function findContentElement(textContent: string): HTMLElement | null {
+  const candidates: { element: HTMLElement; overlap: number }[] = [];
+
+  for (const selector of CONTENT_SELECTORS) {
+    for (const element of Array.from(document.querySelectorAll(selector))) {
+      const overlap = calculateOverlap(element.textContent || '', textContent);
+      if (overlap > 0.3) {
+        candidates.push({ element: element as HTMLElement, overlap });
+      }
+    }
+  }
+
+  // Nothing matched well — fall back to broad containers.
+  if (candidates.length === 0) {
+    for (const candidate of Array.from(document.querySelectorAll('section, div, article, main'))) {
+      const candidateText = (candidate as HTMLElement).textContent || '';
+      if (candidateText.length < 500) continue;
+      const overlap = calculateOverlap(candidateText, textContent);
+      if (overlap > 0.3) {
+        candidates.push({ element: candidate as HTMLElement, overlap });
+      }
+    }
+  }
+
+  if (candidates.length === 0) {
+    return document.body;
+  }
+
+  // Highest overlap wins; ties break towards the smallest container.
+  candidates.sort((a, b) => {
+    if (Math.abs(b.overlap - a.overlap) > 0.05) {
+      return b.overlap - a.overlap;
+    }
+    return (a.element.textContent?.length || 0) - (b.element.textContent?.length || 0);
+  });
+
+  return candidates[0].element;
+}
+
+/**
+ * The first element whose text overlaps `textContent` by more than 30%.
+ */
+function calculateOverlap(elementText: string, targetText: string): number {
+  const target = new Set(significantWords(targetText));
+  if (target.size === 0) return 0;
+
+  let matches = 0;
+  for (const word of new Set(significantWords(elementText))) {
+    if (target.has(word)) matches++;
+  }
+  return matches / target.size;
+}
+
+function significantWords(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^a-zA-Z\u4e00-\u9fa5]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length > 2);
 }
 
 function isValidContent(element: HTMLElement): boolean {

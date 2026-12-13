@@ -1,30 +1,31 @@
 // Verifies the unified pronunciation player: recorded-audio-first with a
 // TTS fallback routed through chrome.runtime.sendMessage -> background
-// -> chrome.tts. Loads the standalone vocabulary test bundle which
-// also exposes the speech helpers.
+// -> chrome.tts.
 
-import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { JSDOM } from 'jsdom';
+import { createWindow, evalBundle, tick } from './test-helpers.mjs';
 
-const bundle = readFileSync('dist/test-vocabulary.iife.js', 'utf8');
+const bundle = (await import('node:fs')).readFileSync('dist/test-vocabulary.iife.js', 'utf8');
 
 function buildDom() {
-  const dom = new JSDOM('<!doctype html><body></body>', {
-    url: 'https://example.com/',
-    runScripts: 'outside-only',
-    pretendToBeVisual: true,
-  });
-  const { window } = dom;
-  window.console = console;
-
   const harness = {
     audioUrls: [],
     audioPlayRejected: false,
     sentMessages: [],
-    sendResponse: null,
     lastError: null,
   };
+
+  const { window } = createWindow({
+    runtime: {
+      sendMessage: (message, callback) => {
+        harness.sentMessages.push(message);
+        if (typeof callback === 'function') {
+          Promise.resolve().then(() => callback({ success: true }));
+        }
+      },
+      get lastError() { return harness.lastError; },
+    },
+  });
 
   window.Audio = class {
     constructor(url) { harness.audioUrls.push(url); this.url = url; }
@@ -36,22 +37,9 @@ function buildDom() {
     }
   };
 
-  window.chrome = {
-    runtime: {
-      sendMessage: (message, callback) => {
-        harness.sentMessages.push(message);
-        if (typeof callback === 'function') {
-          // Simulate the background's response on the next microtask.
-          Promise.resolve().then(() => callback({ success: true }));
-        }
-      },
-      get lastError() { return harness.lastError; },
-    },
-  };
-
   window.eval(bundle);
   const classes = window.__easyTranslateClasses;
-  if (!classes || !classes.playPronunciation) {
+  if (!classes?.playPronunciation) {
     throw new Error('speech helpers not exposed on __easyTranslateClasses');
   }
   return { window, harness, playPronunciation: classes.playPronunciation };
@@ -62,8 +50,6 @@ const btn = (window) => {
   window.document.body.appendChild(el);
   return el;
 };
-
-const settle = () => new Promise(r => setImmediate(r));
 
 // ---------------------------------------------------------------------------
 // 1. Recorded audio present → plays the mp3, does NOT dispatch TTS.
@@ -98,7 +84,7 @@ const settle = () => new Promise(r => setImmediate(r));
 // 3. Chinese word → lang picks zh-CN.
 // ---------------------------------------------------------------------------
 {
-  const { window, harness, playPronunciation } = buildDom();
+  const { harness, playPronunciation } = buildDom();
   playPronunciation({ word: '苹果' });
   assert.equal(harness.sentMessages[0].lang, 'zh-CN', 'CJK word should use zh-CN');
 }
@@ -111,7 +97,7 @@ const settle = () => new Promise(r => setImmediate(r));
   harness.audioPlayRejected = true;
   playPronunciation({ audioUrl: 'https://x/a.mp3', word: 'apple', button: undefined });
   assert.deepEqual(harness.audioUrls, ['https://x/a.mp3'], 'attempted the recording');
-  await settle();
+  await tick();
   assert.equal(harness.sentMessages.length, 1, 'fell back to TTS when play() rejected');
   assert.equal(harness.sentMessages[0].text, 'apple');
 }
@@ -120,7 +106,7 @@ const settle = () => new Promise(r => setImmediate(r));
 // 5. Rapid duplicate clicks for the same word are de-duped.
 // ---------------------------------------------------------------------------
 {
-  const { window, harness, playPronunciation } = buildDom();
+  const { harness, playPronunciation } = buildDom();
   playPronunciation({ word: 'apple' });
   playPronunciation({ word: 'apple' });
   playPronunciation({ word: 'apple' });
@@ -134,8 +120,6 @@ const settle = () => new Promise(r => setImmediate(r));
 // ---------------------------------------------------------------------------
 {
   const { window, harness, playPronunciation } = buildDom();
-  // Yank the runtime to simulate contexts where chrome.runtime is not
-  // exposed (e.g. some chrome:// pages, or strict isolated worlds).
   window.chrome = {};
   playPronunciation({ word: 'apple' });
   assert.equal(harness.sentMessages.length, 0, 'no dispatch without runtime');

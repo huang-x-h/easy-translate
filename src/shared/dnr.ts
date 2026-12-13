@@ -18,8 +18,7 @@
  * (`urlFilter`) — so no other traffic is affected.
  */
 
-import { getProvider, PROVIDERS } from './providers';
-import { ProviderId } from './types';
+import { PROVIDERS } from './providers';
 
 /** Rule ids are stable so we can replace them on every startup. */
 const RULE_ID_BASE = 9100;
@@ -107,6 +106,3 @@ export async function installOriginStripRules(extensionId: string): Promise<bool
 }
 
 /** The provider id whose API needs the workaround, if any. */
-export function providerNeedingOriginStrip(id: ProviderId): boolean {
-  return getProvider(id).stripOriginHeader === true;
-}

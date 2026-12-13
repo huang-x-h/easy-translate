@@ -1,58 +1,39 @@
 // Verifies the engine registry and how each engine's capabilities shape
 // the outgoing request.
 //
-//   - zhipu (general LLM)      → JSON prompt + response_format + asks for IPA
+//   - zhipu (general LLM)        → JSON prompt + response_format + asks for IPA
 //   - index-translate (dedicated) → plain-text prompt, no response_format,
-//                                 thinking disabled, no IPA requested
+//                                   thinking disabled, no IPA requested
 //
 // Plus the phonetic fallback chain: when the engine returns no IPA the
 // popup falls back to dictionaryapi.dev.
 
-import { readFileSync, readdirSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { JSDOM } from 'jsdom';
+import { createWindow, evalBundle, loadBundle } from './test-helpers.mjs';
 
-function findChunk(prefix) {
-  const f = readdirSync('dist/assets').find(x => x.startsWith(prefix) && x.endsWith('.js'));
-  if (!f) throw new Error(`${prefix} chunk not found`);
-  return readFileSync(`dist/assets/${f}`, 'utf8')
-    .replace(/^import\s+.*$/gm, '')
-    .replace(/export\s*\{[\s\S]*?\};?/g, '');
-}
-
-const apiBundle = findChunk('shared-api-') + '\n' + findChunk('shared-text-') + '\n' + findChunk('shared-types-') + '\n' + findChunk('shared-providers-');
-
-function buildDom() {
-  const dom = new JSDOM('<!doctype html><body></body>', {
-    url: 'https://example.com/',
-    runScripts: 'outside-only',
-    pretendToBeVisual: true,
-  });
-  const { window } = dom;
-  window.console = console;
-
-  const harness = { bodies: [], response: null };
-
-  window.fetch = async (url, init) => {
-    harness.bodies.push({ url, body: JSON.parse(init.body) });
-    return harness.response;
-  };
-  window.chrome = {
-    runtime: {
-      getURL: p => `chrome-extension://test/${p}`,
-      onMessage: { addListener() {} },
-    },
-  };
-
-  window.eval(apiBundle + '\nthis.TranslationAPI = TranslationAPI; this.getProvider = getProvider; this.PROVIDERS = PROVIDERS;');
-  return { window, harness, TranslationAPI: window.TranslationAPI, getProvider: window.getProvider, PROVIDERS: window.PROVIDERS };
-}
+const bundle = loadBundle(
+  'shared-api-', 'shared-text-', 'shared-types-', 'shared-providers-',
+);
 
 const BASE = {
   targetLang: 'zh-CN',
   translationStyle: 'natural',
   translationDirection: 'auto',
 };
+
+function buildDom() {
+  const harness = { bodies: [], response: null };
+
+  const { window } = createWindow({
+    fetch: async (url, init) => {
+      harness.bodies.push({ url, body: JSON.parse(init.body) });
+      return harness.response;
+    },
+  });
+
+  const classes = evalBundle(window, bundle, ['TranslationAPI', 'getProvider', 'PROVIDERS']);
+  return { window, harness, ...classes };
+}
 
 const okResponse = (content) => ({
   ok: true,
@@ -68,6 +49,7 @@ const okResponse = (content) => ({
 
   assert.ok(PROVIDERS.zhipu, 'zhipu must be registered');
   assert.ok(PROVIDERS['index-translate'], 'index-translate must be registered');
+  assert.ok(PROVIDERS.mymemory, 'mymemory must be registered');
   assert.ok(PROVIDERS.custom, 'custom must be registered');
 
   const zhipu = getProvider('zhipu');
@@ -86,6 +68,10 @@ const okResponse = (content) => ({
     { chat_template_kwargs: { enable_thinking: false } },
     'thinking must be disabled or the reasoning preamble eats the token budget',
   );
+
+  const mm = getProvider('mymemory');
+  assert.equal(mm.requestStyle, 'mymemory', 'MyMemory has its own REST shape');
+  assert.equal(mm.jsonOutput, false, 'MyMemory is not an LLM');
 
   // Unknown ids fall back to the generic spec instead of throwing.
   assert.equal(getProvider('nope').id, 'custom');

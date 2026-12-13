@@ -1,6 +1,6 @@
 import { TranslationConfig, TranslationRequest, TranslationResponse } from './types';
 import { isChinese } from './text';
-import { getProvider } from './providers';
+import { getProvider, ProviderSpec } from './providers';
 
 /** How long to wait for the background service worker to answer. */
 const BACKGROUND_TIMEOUT_MS = 30_000;
@@ -61,7 +61,7 @@ export class TranslationAPI {
 
     // MyMemory is not an LLM — it has its own REST shape.
     if (provider.requestStyle === 'mymemory') {
-      return this.translateViaMyMemory(text, targetLang);
+      return this.run(endpoint, () => this.fetchMyMemory(request, provider));
     }
 
     const sourceIsChinese = isChinese(text);
@@ -117,7 +117,7 @@ Rules:
       Object.assign(body, provider.extraBody);
     }
 
-    try {
+    return this.run(endpoint, async () => {
       console.log('[EasyTranslate] Fetching from:', endpoint);
       const response = await fetch(endpoint, {
         method: 'POST',
@@ -131,22 +131,13 @@ Rules:
       });
 
       if (!response.ok) {
-        const errorBody = await response.text();
-        throw new ApiError(response.status, errorBody);
+        throw new ApiError(response.status, await response.text());
       }
 
       const data = await response.json();
       const rawContent = data.choices[0]?.message?.content?.trim() || '';
-      const parsed = parseTranslationResponse(rawContent);
-
-      return parsed;
-    } catch (error) {
-      console.error('[EasyTranslate] translate error:', error);
-      return {
-        translatedText: '',
-        error: describeError(error, endpoint),
-      };
-    }
+      return parseTranslationResponse(rawContent);
+    });
   }
 
   /**
@@ -237,45 +228,51 @@ Rules:
    *    `responseStatus` inside the JSON body, so the status code alone
    *    is not enough to tell success from failure.
    */
-  private async translateViaMyMemory(text: string, targetLang: string): Promise<TranslationResponse> {
-    const provider = getProvider(this.config.providerId);
+  private async fetchMyMemory(
+    request: TranslationRequest,
+    provider: ProviderSpec,
+  ): Promise<TranslationResponse> {
     const base = provider.endpoint.replace(/\/+$/, '');
     const endpoint = `${base}/get`;
     // MyMemory accepts `autodetect` as the source side; we verified it
     // returns the same result as an explicit pair for both English and
     // Chinese sources, and it handles other languages correctly too.
-    const langpair = `autodetect|${targetLang}`;
+    const langpair = `autodetect|${request.targetLang}`;
 
-    try {
-      const chunks = chunkForMyMemory(text);
-      const translated: string[] = [];
+    const translated: string[] = [];
+    for (const chunk of chunkForMyMemory(request.text)) {
+      const url = `${endpoint}?${new URLSearchParams({ q: chunk, langpair })}`;
+      const response = await fetch(url, { mode: 'cors', credentials: 'omit' });
 
-      for (const chunk of chunks) {
-        const url = `${endpoint}?${new URLSearchParams({ q: chunk, langpair })}`;
-        const response = await fetch(url, { mode: 'cors', credentials: 'omit' });
-
-        if (!response.ok) {
-          const body = await response.text();
-          throw new ApiError(response.status, body);
-        }
-
-        const data = await response.json();
-        // A business failure is reported inside the JSON body.
-        const status = Number(data?.responseStatus ?? response.status);
-        if (status !== 200) {
-          throw new ApiError(status, String(data?.responseDetails ?? ''));
-        }
-
-        translated.push(String(data?.responseData?.translatedText ?? ''));
+      if (!response.ok) {
+        throw new ApiError(response.status, await response.text());
       }
 
-      return { translatedText: translated.join('') };
+      const data = await response.json();
+      // A business failure is reported inside the JSON body.
+      const status = Number(data?.responseStatus ?? response.status);
+      if (status !== 200) {
+        throw new ApiError(status, String(data?.responseDetails ?? ''));
+      }
+
+      translated.push(String(data?.responseData?.translatedText ?? ''));
+    }
+
+    return { translatedText: translated.join('') };
+  }
+
+  /**
+   * Run a request and turn any failure into an actionable message.
+   */
+  private async run(
+    endpoint: string,
+    fn: () => Promise<TranslationResponse>,
+  ): Promise<TranslationResponse> {
+    try {
+      return await fn();
     } catch (error) {
-      console.error('[EasyTranslate] MyMemory translate error:', error);
-      return {
-        translatedText: '',
-        error: describeError(error, endpoint),
-      };
+      console.error('[EasyTranslate] translate error:', error);
+      return { translatedText: '', error: describeError(error, endpoint) };
     }
   }
 }

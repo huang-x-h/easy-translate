@@ -2,6 +2,7 @@ import { TranslationAPI } from '../shared/api';
 import { StorageManager } from '../shared/storage';
 import { DictionaryAPI, VocabularyManager } from '../shared/vocabulary';
 import { playPronunciation } from '../shared/speech';
+import { speakerButtonHtml } from '../shared/speaker';
 import { findEditableForSelection, replaceSelection } from '../shared/replace';
 import { isWordLike, isChinese } from '../shared/text';
 import { PronunciationInfo, TranslationDirection } from '../shared/types';
@@ -652,14 +653,12 @@ export class SelectionPopup {
   }
 
   private renderAudioButton(): string {
-    return `
-      <button id="btn-pronunciation-audio" class="immersive-translate-pronunciation-audio" type="button" title="Play pronunciation" aria-label="Play pronunciation">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path d="M4 9v6h4l5 4V5L8 9H4Z" fill="currentColor"/>
-          <path d="M16 8.5c1.2 1 2 2.1 2 3.5s-.8 2.6-2 3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-        </svg>
-      </button>
-    `;
+    return speakerButtonHtml({
+      id: 'btn-pronunciation-audio',
+      className: 'immersive-translate-pronunciation-audio',
+      iconSize: 14,
+      title: 'Play pronunciation',
+    });
   }
 
   private playPronunciationAudio(): void {

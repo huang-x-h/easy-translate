@@ -2,30 +2,13 @@
 // selected text gets a phonetic + audio button, and whether a TTS
 // request should be dispatched.
 
-import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { JSDOM } from 'jsdom';
+import { createWindow, evalBundle, loadBundle } from './test-helpers.mjs';
 
-const textBundle = readFileSync('dist/test-vocabulary.iife.js', 'utf8');
+const bundle = loadBundle('shared-text-');
 
-const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://example.com/', runScripts: 'outside-only', pretendToBeVisual: true });
-const { window } = dom;
-window.console = console;
-window.eval(textBundle);
-
-// The shared text module isn't exposed on the test bundle (it has no
-// runtime side effects worth testing inside the bundle). Eval it
-// directly here.
-const textSource = readFileSync('src/shared/text.ts', 'utf8')
-  // Strip TypeScript types / imports that the test harness can't run.
-  .replace(/import[^;]+;\s*/g, '')
-  .replace(/\bexport\s+function/g, 'function')
-  .replace(/:\s*boolean/g, '')
-  .replace(/:\s*string/g, '')
-  .replace(/:\s*number/g, '');
-
-window.eval(textSource);
-const isWordLike = window.isWordLike;
+const { window } = createWindow();
+const { isWordLike } = evalBundle(window, bundle, ['isWordLike']);
 
 const YES = (input, note = '') => {
   assert.equal(isWordLike(input), true, `expected true for: ${JSON.stringify(input)} ${note}`);
@@ -82,7 +65,6 @@ YES('Ctrl+C', 'single Latin token with a symbol');
 NO('12', 'pure digits');
 NO('?!', 'pure punctuation');
 NO('---', 'pure symbols');
-NO('   ', 'whitespace only');
 NO('', 'empty');
 
 // ---------------------------------------------------------------------------

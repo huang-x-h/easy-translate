@@ -3,50 +3,12 @@
 // business failures as HTTP 200 + a non-200 `responseStatus` in the
 // JSON body.
 
-import { readFileSync, readdirSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { JSDOM } from 'jsdom';
+import { createWindow, evalBundle, loadBundle } from './test-helpers.mjs';
 
-function findChunk(prefix) {
-  const f = readdirSync('dist/assets').find(x => x.startsWith(prefix) && x.endsWith('.js'));
-  if (!f) throw new Error(`${prefix} chunk not found`);
-  return readFileSync(`dist/assets/${f}`, 'utf8')
-    .replace(/^import\s+.*$/gm, '')
-    .replace(/export\s*\{[\s\S]*?\};?/g, '');
-}
-
-const bundle = [
-  findChunk('shared-api-'),
-  findChunk('shared-text-'),
-  findChunk('shared-types-'),
-  findChunk('shared-providers-'),
-].join('\n');
-
-function buildDom() {
-  const dom = new JSDOM('<!doctype html><body></body>', {
-    url: 'https://example.com/',
-    runScripts: 'outside-only',
-    pretendToBeVisual: true,
-  });
-  const { window } = dom;
-  window.console = console;
-
-  const harness = { requests: [], responder: null };
-
-  window.fetch = async (url, init) => {
-    harness.requests.push({ url, init });
-    return harness.responder(url);
-  };
-  window.chrome = {
-    runtime: {
-      getURL: p => `chrome-extension://test/${p}`,
-      onMessage: { addListener() {} },
-    },
-  };
-
-  window.eval(bundle + '\nthis.TranslationAPI = TranslationAPI;');
-  return { window, harness, TranslationAPI: window.TranslationAPI };
-}
+const bundle = loadBundle(
+  'shared-api-', 'shared-text-', 'shared-types-', 'shared-providers-',
+);
 
 const CONFIG = {
   apiEndpoint: 'https://api.mymemory.translated.net',
@@ -57,6 +19,20 @@ const CONFIG = {
   translationDirection: 'auto',
   providerId: 'mymemory',
 };
+
+function buildDom() {
+  const harness = { requests: [], responder: null };
+
+  const { window } = createWindow({
+    fetch: async (url) => {
+      harness.requests.push({ url });
+      return harness.responder(url);
+    },
+  });
+
+  const { TranslationAPI } = evalBundle(window, bundle, ['TranslationAPI']);
+  return { window, harness, TranslationAPI };
+}
 
 const okBody = (text) => ({
   responseStatus: 200,
@@ -79,7 +55,7 @@ const okBody = (text) => ({
   assert.ok(url.pathname.endsWith('/get'), `expected /get, got ${url.pathname}`);
   assert.equal(url.searchParams.get('q'), 'Hello, world.');
   assert.equal(url.searchParams.get('langpair'), 'autodetect|zh-CN');
-  assert.equal(harness.requests[0].init.method, undefined, 'should be a plain GET');
+  assert.equal(harness.requests[0].init?.method, undefined, 'should be a plain GET');
 
   assert.equal(result.translatedText, '你好，世界！');
   assert.equal(result.error, undefined);
@@ -109,7 +85,7 @@ const okBody = (text) => ({
 
   assert.equal(result.translatedText, '', 'a business error must not yield a translation');
   assert.ok(result.error, 'a business error must produce a message');
-  assert.match(result.error, /额度|quota/i, 'the message should mention the quota');
+  assert.match(result.error, /额度/, 'the message should mention the quota');
 }
 
 // ---------------------------------------------------------------------------
