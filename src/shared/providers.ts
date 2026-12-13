@@ -23,6 +23,14 @@ export interface ProviderSpec {
   /** Default API key. */
   apiKey: string;
   /**
+   * How the request is shaped on the wire.
+   *
+   * - `openai-chat` — POST /chat/completions with OpenAI's message
+   *   format (every LLM backend).
+   * - `mymemory` — GET /get?q=…&langpair=… , MyMemory's own REST API.
+   */
+  requestStyle?: 'openai-chat' | 'mymemory';
+  /**
    * Ask the model for `{ translation, pronunciation }` JSON instead of
    * plain text. Only general-purpose LLMs can be prompted this way.
    */
@@ -85,6 +93,19 @@ export const PROVIDERS: Record<ProviderId, ProviderSpec> = {
     // The CDN in front of this API 412s any request carrying a
     // chrome-extension:// Origin.
     stripOriginHeader: true,
+  },
+  mymemory: {
+    id: 'mymemory',
+    name: 'MyMemory',
+    description: '免密钥 · 匿名 5000 字符/天',
+    endpoint: 'https://api.mymemory.translated.net',
+    model: 'mymemory',
+    apiKey: '',
+    // Not an LLM: a plain REST translation-memory lookup.
+    jsonOutput: false,
+    askPhonetic: false,
+    jsonMode: false,
+    requestStyle: 'mymemory',
   },
   custom: {
     id: 'custom',

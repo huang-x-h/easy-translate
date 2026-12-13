@@ -131,7 +131,54 @@ cors.dev 2026-10-26 的横向实测结果：
 
 ---
 
-## 五、建议
+## 五、MyMemory（已接入为第四个引擎）
+
+调研结论：**可用，且比 Google 非官方端点干净得多**。
+
+### 规格
+
+| 项 | 值 |
+| --- | --- |
+| 端点 | `GET https://api.mymemory.translated.net/get?q=…&langpair=src|tgt` |
+| 密钥 | **不需要** |
+| 额度 | 匿名 **5,000 字符/天**，带 `de=email` 则 50,000/天 |
+| **额度归属** | **按 IP 计算** —— 匿名模式下每个用户各自独立 5,000 字符/天 |
+| 单次请求上限 | **500 字符**（`q` 参数） |
+| CORS | `Access-Control-Allow-Origin: *` ✅ 浏览器可直连，**无需 DNR 处理** |
+| 合规性 | **官方公开文档的 API**，非 ToS 违规 |
+| 音标 | ❌ 无（响应里没有 pronunciation 字段） |
+
+### 实测（本机，2026-11）
+
+| 用例 | 延迟 | 结果 |
+| --- | --- | --- |
+| `apple` → zh | 1475ms | 苹果 |
+| 整句 → zh | 2244ms | 敏捷的棕色狐狸跳过懒惰的狗。 |
+| 中文 → en | 674ms | This feature is really useful. |
+| 超长文本（2700 字符） | — | `403 QUERY LENGTH LIMIT EXCEEDED. MAX ALLOWED QUERY : 500 CHARS` |
+| 非法语言对 | — | `403 'XX' IS AN INVALID TARGET LANGUAGE` |
+
+**两个必须处理的坑**：
+
+1. **单次 500 字符上限** → 扩展自动按句子边界分块（上限 450 字符/块），逐块翻译后拼接
+2. **业务错误藏在 HTTP 200 里** → MyMemory 用 `HTTP 200 + responseStatus: 403` 表示失败，
+   只看 HTTP 状态码会把失败当成成功。扩展改为检查 JSON 里的 `responseStatus`。
+
+### 错误映射
+
+| 响应体特征 | 展示 |
+|---|---|
+| `YOU USED ALL AVAILABLE FREE TRANSLATIONS` | 每日免费额度已用尽（匿名 5000 字符/天），明天再试 |
+| `QUERY LENGTH LIMIT` | 单次请求长度超限（上限 500 字符） |
+
+### 定位
+
+作为**第四个可选引擎**，不是默认。适合：临时救急、验证扩展是否工作、不想配任何 key。
+不适合：整页长文翻译（额度消耗快）、需要音标、追求高质量。
+
+---
+
+## 六、建议
 
 ### 不接入 Google 翻译
 

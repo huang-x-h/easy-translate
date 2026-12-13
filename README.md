@@ -76,6 +76,7 @@ npm run dev
 1. 点击浏览器工具栏上的扩展图标 → 选择「打开设置」
 2. 选择翻译服务提供商：
    - **哔哩哔哩 Index-Translate**（**免费、免密钥**，开箱即用）
+   - **MyMemory**（**免密钥**，匿名 5000 字符/天，按 IP 计算人人有份）
    - **智谱AI**（国内大模型，中文优化好，**可生成音标**）
    - **自定义**（Ollama 本地部署或其他 OpenAI 兼容服务）
 3. 填入对应的 API Key（哔哩哔哩无需填写）
@@ -87,6 +88,7 @@ npm run dev
 | 服务                      | 网址                            | 密钥 | 音标 | 特点                       |
 | ------------------------- | ------------------------------- | ---- | ---- | -------------------------- |
 | **哔哩哔哩 Index-Translate** | https://index-translate.bilibili.com | 免   | 间接 | 免费公网 API，150 种语言   |
+| **MyMemory**              | https://api.mymemory.translated.net | 免   | 间接 | 免密钥，匿名 5000 字符/天（按 IP 计） |
 | **智谱AI**                | https://open.bigmodel.cn         | 需要 | ✅   | `glm-4-flash` 免费额度充足   |
 | **Ollama**                | http://localhost:11434           | 免   | ✅   | 本地运行，完全离线          |
 | **OpenRouter**            | https://openrouter.ai            | 需要 | ✅   | 模型选择多，按需付费        |

@@ -100,6 +100,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       hint.dataset.tone = 'info';
       return;
     }
+    if (currentService === 'mymemory') {
+      hint.textContent = '免密钥，浏览器可直连。匿名额度 5000 字符/天（按 IP 计，每个用户独立），单次请求上限 500 字符（长文本自动分块）。质量为翻译记忆 + 机器翻译，不生成音标。';
+      hint.dataset.tone = 'info';
+      return;
+    }
     if (currentService === 'zhipu') {
       hint.textContent = '通用大模型：可同时生成 IPA 音标，发音优先使用真人录音。';
       hint.dataset.tone = 'info';

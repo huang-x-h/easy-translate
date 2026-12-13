@@ -74,7 +74,7 @@ export type TranslationDirection = 'auto' | 'en-to-zh' | 'zh-to-en';
 export const DEFAULT_DIRECTION: TranslationDirection = 'auto';
 
 /** Which translation engine is configured. */
-export type ProviderId = 'zhipu' | 'index-translate' | 'custom';
+export type ProviderId = 'zhipu' | 'index-translate' | 'mymemory' | 'custom';
 
 export interface ParagraphData {
   element: HTMLElement;

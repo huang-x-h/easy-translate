@@ -58,6 +58,12 @@ export class TranslationAPI {
     // 只会输出译文，既不认 JSON 输出指令也不会生成音标。对这类引擎
     // 我们改用官方推荐的「纯翻译」提示语，并让前端另找音标来源。
     const provider = getProvider(this.config.providerId);
+
+    // MyMemory is not an LLM — it has its own REST shape.
+    if (provider.requestStyle === 'mymemory') {
+      return this.translateViaMyMemory(text, targetLang);
+    }
+
     const sourceIsChinese = isChinese(text);
     const systemPrompt = provider.jsonOutput
       ? (sourceIsChinese
@@ -219,6 +225,91 @@ Rules:
       ? baseUrl
       : `${baseUrl}/chat/completions`;
   }
+
+  /**
+   * MyMemory's own REST API: GET /get?q=…&langpair=src|tgt.
+   *
+   * Two quirks we have to handle:
+   *
+   * 1. The `q` parameter is capped at 500 characters, so longer input is
+   *    split into chunks and translated piece by piece.
+   * 2. Business errors come back as HTTP 200 with a non-200
+   *    `responseStatus` inside the JSON body, so the status code alone
+   *    is not enough to tell success from failure.
+   */
+  private async translateViaMyMemory(text: string, targetLang: string): Promise<TranslationResponse> {
+    const provider = getProvider(this.config.providerId);
+    const base = provider.endpoint.replace(/\/+$/, '');
+    const endpoint = `${base}/get`;
+    // MyMemory accepts `autodetect` as the source side; we verified it
+    // returns the same result as an explicit pair for both English and
+    // Chinese sources, and it handles other languages correctly too.
+    const langpair = `autodetect|${targetLang}`;
+
+    try {
+      const chunks = chunkForMyMemory(text);
+      const translated: string[] = [];
+
+      for (const chunk of chunks) {
+        const url = `${endpoint}?${new URLSearchParams({ q: chunk, langpair })}`;
+        const response = await fetch(url, { mode: 'cors', credentials: 'omit' });
+
+        if (!response.ok) {
+          const body = await response.text();
+          throw new ApiError(response.status, body);
+        }
+
+        const data = await response.json();
+        // A business failure is reported inside the JSON body.
+        const status = Number(data?.responseStatus ?? response.status);
+        if (status !== 200) {
+          throw new ApiError(status, String(data?.responseDetails ?? ''));
+        }
+
+        translated.push(String(data?.responseData?.translatedText ?? ''));
+      }
+
+      return { translatedText: translated.join('') };
+    } catch (error) {
+      console.error('[EasyTranslate] MyMemory translate error:', error);
+      return {
+        translatedText: '',
+        error: describeError(error, endpoint),
+      };
+    }
+  }
+}
+
+/**
+ * MyMemory rejects any `q` longer than 500 characters. Split on
+ * sentence boundaries where possible so the chunks stay readable, and
+ * fall back to a hard character split for pathological input.
+ */
+const MYMEMORY_MAX_CHARS = 450; // a little under the 500 limit
+
+function chunkForMyMemory(text: string): string[] {
+  if (text.length <= MYMEMORY_MAX_CHARS) return [text];
+
+  const chunks: string[] = [];
+  let rest = text;
+
+  while (rest.length > MYMEMORY_MAX_CHARS) {
+    const window = rest.slice(0, MYMEMORY_MAX_CHARS);
+    // Prefer the last sentence terminator in the window.
+    let cut = -1;
+    for (const sep of ['。', '！', '？', '. ', '! ', '? ', '\n', '，', ', ', ' ']) {
+      const idx = window.lastIndexOf(sep);
+      if (idx > window.length * 0.4) {
+        cut = idx + sep.length;
+        break;
+      }
+    }
+    if (cut <= 0) cut = MYMEMORY_MAX_CHARS;
+    chunks.push(rest.slice(0, cut));
+    rest = rest.slice(cut);
+  }
+  if (rest.trim()) chunks.push(rest);
+  return chunks;
 }
 
 /**
@@ -256,6 +347,16 @@ function describeHttpError(status: number, body: string): string {
   const isHtml = /^\s*<!DOCTYPE|<html/i.test(body);
   const detail = isHtml ? '' : body.trim().slice(0, 300);
   const suffix = detail ? ` 服务端返回：${detail}` : '';
+
+  // MyMemory reports a spent daily quota as a 403 whose body says so.
+  // Check the body before the status code, otherwise a spent quota would
+  // be misreported as "invalid API key".
+  if (/QUOTA|YOU USED ALL AVAILABLE FREE TRANSLATIONS/i.test(body)) {
+    return 'MyMemory 每日免费额度已用尽（匿名 5000 字符/天）。明天再试，或换用其它翻译服务。';
+  }
+  if (/QUERY LENGTH LIMIT/i.test(body)) {
+    return 'MyMemory 单次请求长度超限（上限 500 字符）。';
+  }
 
   switch (status) {
     case 400:
